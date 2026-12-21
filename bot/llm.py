@@ -162,6 +162,14 @@ class LetterGenerator:
         llm_cfg = cfg.get("llm") if isinstance(cfg, dict) else None
         llm_cfg = llm_cfg if isinstance(llm_cfg, dict) else {}
         self.model = os.environ.get("OPENCODE_MODEL") or llm_cfg.get("model") or DEFAULT_MODEL
+        fallback = llm_cfg.get("fallback_models") or []
+        self.models = list(
+            dict.fromkeys(
+                model
+                for model in [self.model, *fallback]
+                if isinstance(model, str) and model.strip()
+            )
+        )
         self.agent = os.environ.get("OPENCODE_AGENT") or llm_cfg.get("agent") or DEFAULT_AGENT
         self.timeout = int(llm_cfg.get("timeout_sec", 120))
         self.binary = (
@@ -171,11 +179,7 @@ class LetterGenerator:
         )
         self.candidate_path = candidate_path or os.environ.get("CANDIDATE_PATH")
 
-    def generate(self, vacancy: Vacancy) -> str:
-        if not (vacancy.description or "").strip():
-            raise LLMError("нет описания вакансии")
-        prompt = build_prompt(vacancy, load_candidate(self.candidate_path))
-
+    def _generate_with_model(self, model: str, prompt: str) -> str:
         cmd = [
             self.binary,
             "run",
@@ -184,7 +188,7 @@ class LetterGenerator:
             "--agent",
             self.agent,
             "--model",
-            self.model,
+            model,
             "--format",
             "json",
             prompt,
@@ -194,7 +198,6 @@ class LetterGenerator:
         env["NO_COLOR"] = "1"
         env.setdefault("OPENCODE_DISABLE_AUTOUPDATE", "1")
 
-        started = time.monotonic()
         try:
             process = subprocess.Popen(
                 cmd,
@@ -219,11 +222,43 @@ class LetterGenerator:
             process.communicate()
             raise LLMError(f"OpenCode не ответил за {self.timeout} с") from error
 
-        letter = parse_opencode_output(stdout, stderr, process.returncode)
-        log.info(
-            "letter generated in %.1fs (model=%s, chars=%d)",
-            time.monotonic() - started,
-            self.model,
-            len(letter),
-        )
-        return letter
+        return parse_opencode_output(stdout, stderr, process.returncode)
+
+    def generate(self, vacancy: Vacancy) -> str:
+        if not (vacancy.description or "").strip():
+            raise LLMError("нет описания вакансии")
+        prompt = build_prompt(vacancy, load_candidate(self.candidate_path))
+
+        started = time.monotonic()
+        last_error: LLMError | None = None
+        for index, model in enumerate(self.models):
+            try:
+                letter = self._generate_with_model(model, prompt)
+            except LLMLimitError as error:
+                last_error = error
+                log.warning("model %s: free limit reached", model)
+                if index + 1 < len(self.models):
+                    log.info("trying fallback model %s", self.models[index + 1])
+                    continue
+                break
+            except LLMError as error:
+                if index == 0:
+                    raise
+                # Запасная модель может быть недоступна/устареть — пробуем следующую.
+                last_error = error
+                log.warning("fallback model %s failed: %s", model, error)
+                continue
+
+            log.info(
+                "letter generated in %.1fs (model=%s, chars=%d)",
+                time.monotonic() - started,
+                model,
+                len(letter),
+            )
+            return letter
+
+        if isinstance(last_error, LLMLimitError):
+            raise LLMLimitError(
+                f"бесплатный лимит исчерпан по всем моделям ({len(self.models)}): {last_error}"
+            )
+        raise last_error or LLMError("не удалось сгенерировать письмо")

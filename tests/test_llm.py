@@ -186,6 +186,109 @@ class GeneratorInvocationTests(unittest.TestCase):
         with self.assertRaises(LLMError):
             generator.generate(make_vacancy())
 
+    def _fake_bin(self, tmp_path: Path, models_file: Path, limit_models: str) -> Path:
+        fake_bin = tmp_path / "opencode"
+        fake_bin.write_text(
+            "#!/bin/sh\n"
+            'model=""\n'
+            'prev=""\n'
+            'for arg in "$@"; do\n'
+            '  if [ "$prev" = "--model" ]; then model="$arg"; fi\n'
+            '  prev="$arg"\n'
+            "done\n"
+            f'printf "%s\\n" "$model" >> "{models_file}"\n'
+            f'case "$model" in {limit_models})\n'
+            "  printf '%s\\n' "
+            "'{\"type\":\"error\",\"error\":{\"type\":\"provider.free-limit\","
+            "\"message\":\"Free usage limit reached\",\"status\":429}}'\n"
+            "  exit 1\n"
+            "  ;;\n"
+            "esac\n"
+            "printf '%s\\n' "
+            "'{\"type\":\"text\",\"part\":{\"text\":\"Письмо готово\"}}'\n",
+            encoding="utf-8",
+        )
+        fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IXUSR)
+        return fake_bin
+
+    def test_falls_back_to_next_free_model_on_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            models_file = tmp_path / "models.txt"
+            fake_bin = self._fake_bin(
+                tmp_path, models_file, "opencode/deepseek-v4.1-flash-free"
+            )
+            cfg = {
+                "llm": {
+                    "model": "opencode/deepseek-v4.1-flash-free",
+                    "fallback_models": [
+                        "opencode/deepseek-v4.1-flash-free",
+                        "opencode/big-pickle",
+                        "opencode/mimo-v2.6-flash-free",
+                    ],
+                    "timeout_sec": 30,
+                }
+            }
+            with patch.dict(os.environ, {"OPENCODE_BIN": str(fake_bin)}):
+                generator = LetterGenerator(cfg)
+                letter = generator.generate(make_vacancy())
+            self.assertEqual(letter, "Письмо готово")
+            self.assertEqual(generator.models[0], "opencode/deepseek-v4.1-flash-free")
+            self.assertEqual(generator.models[1], "opencode/big-pickle")
+            self.assertEqual(
+                models_file.read_text(encoding="utf-8").splitlines(),
+                ["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"],
+            )
+
+    def test_all_free_models_limit_raises_limit_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            models_file = tmp_path / "models.txt"
+            fake_bin = self._fake_bin(tmp_path, models_file, "*")
+            cfg = {
+                "llm": {
+                    "model": "opencode/deepseek-v4.1-flash-free",
+                    "fallback_models": ["opencode/big-pickle"],
+                    "timeout_sec": 30,
+                }
+            }
+            with patch.dict(os.environ, {"OPENCODE_BIN": str(fake_bin)}):
+                generator = LetterGenerator(cfg)
+                with self.assertRaises(LLMLimitError):
+                    generator.generate(make_vacancy())
+            self.assertEqual(
+                models_file.read_text(encoding="utf-8").splitlines(),
+                ["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"],
+            )
+
+    def test_primary_non_limit_error_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            models_file = tmp_path / "models.txt"
+            fake_bin = tmp_path / "opencode"
+            fake_bin.write_text(
+                "#!/bin/sh\n"
+                f'printf "call\\n" >> "{models_file}"\n'
+                "printf '%s\\n' "
+                "'{\"type\":\"error\",\"error\":{\"type\":\"provider.auth\","
+                "\"message\":\"Provider error 500\"}}'\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IXUSR)
+            cfg = {
+                "llm": {
+                    "model": "opencode/deepseek-v4.1-flash-free",
+                    "fallback_models": ["opencode/big-pickle"],
+                    "timeout_sec": 30,
+                }
+            }
+            with patch.dict(os.environ, {"OPENCODE_BIN": str(fake_bin)}):
+                generator = LetterGenerator(cfg)
+                with self.assertRaises(LLMError) as ctx:
+                    generator.generate(make_vacancy())
+            self.assertNotIsInstance(ctx.exception, LLMLimitError)
+            self.assertEqual(len(models_file.read_text(encoding="utf-8").splitlines()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

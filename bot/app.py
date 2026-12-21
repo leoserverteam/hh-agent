@@ -344,8 +344,8 @@ def handle_letter_request(
     except LLMLimitError as error:
         log.warning("letter %s: limit reached: %s", vacancy_id, error)
         tg.send_message(
-            "⚠️ Бесплатный лимит OpenCode исчерпан. "
-            "Попробуй кнопку позже — доступ обычно возвращается в течение часа."
+            "⚠️ Бесплатный дневной лимит OpenCode исчерпан по всем бесплатным моделям. "
+            "Попробуй кнопку позже. Готовые письма из кэша открываются без лимита."
         )
         return False
     except LLMError as error:

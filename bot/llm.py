@@ -230,12 +230,14 @@ class LetterGenerator:
         prompt = build_prompt(vacancy, load_candidate(self.candidate_path))
 
         started = time.monotonic()
+        limit_error: LLMLimitError | None = None
         last_error: LLMError | None = None
         for index, model in enumerate(self.models):
             try:
                 letter = self._generate_with_model(model, prompt)
             except LLMLimitError as error:
-                last_error = error
+                if limit_error is None:
+                    limit_error = error
                 log.warning("model %s: free limit reached", model)
                 if index + 1 < len(self.models):
                     log.info("trying fallback model %s", self.models[index + 1])
@@ -257,8 +259,9 @@ class LetterGenerator:
             )
             return letter
 
-        if isinstance(last_error, LLMLimitError):
+        if limit_error is not None:
             raise LLMLimitError(
-                f"бесплатный лимит исчерпан по всем моделям ({len(self.models)}): {last_error}"
+                f"бесплатный лимит исчерпан (проверено моделей: {len(self.models)}): "
+                f"{limit_error}"
             )
         raise last_error or LLMError("не удалось сгенерировать письмо")

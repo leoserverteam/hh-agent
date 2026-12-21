@@ -261,6 +261,46 @@ class GeneratorInvocationTests(unittest.TestCase):
                 ["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"],
             )
 
+    def test_limit_error_wins_over_country_error_from_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_bin = tmp_path / "opencode"
+            fake_bin.write_text(
+                "#!/bin/sh\n"
+                'model=""\n'
+                'prev=""\n'
+                'for arg in "$@"; do\n'
+                '  if [ "$prev" = "--model" ]; then model="$arg"; fi\n'
+                '  prev="$arg"\n'
+                "done\n"
+                'case "$model" in\n'
+                "  opencode/deepseek-v4.1-flash-free)\n"
+                "    printf '%s\\n' "
+                "'{\"type\":\"error\",\"error\":{\"type\":\"provider.free-limit\","
+                "\"message\":\"Free usage limit reached\",\"status\":429}}'\n"
+                "    exit 1\n"
+                "    ;;\n"
+                "esac\n"
+                "printf '%s\\n' "
+                "'{\"type\":\"error\",\"error\":{\"type\":\"provider.geo\","
+                "\"message\":\"This model is not available in your country\"}}'\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IXUSR)
+            cfg = {
+                "llm": {
+                    "model": "opencode/deepseek-v4.1-flash-free",
+                    "fallback_models": ["opencode/subq-savant-1.4-free"],
+                    "timeout_sec": 30,
+                }
+            }
+            with patch.dict(os.environ, {"OPENCODE_BIN": str(fake_bin)}):
+                generator = LetterGenerator(cfg)
+                with self.assertRaises(LLMLimitError) as ctx:
+                    generator.generate(make_vacancy())
+            self.assertNotIn("not available in your country", str(ctx.exception))
+
     def test_primary_non_limit_error_is_not_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

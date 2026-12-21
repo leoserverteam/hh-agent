@@ -1,4 +1,4 @@
-"""Минимальный клиент Telegram Bot API (sendMessage + getUpdates)."""
+"""Минимальный клиент Telegram Bot API (sendMessage, getUpdates, callback)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,12 @@ class Telegram:
         with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
             return json.loads(response.read().decode("utf-8", "replace"))
 
-    def send_message(self, text: str, disable_notification: bool = False) -> bool:
+    def send_message(
+        self,
+        text: str,
+        disable_notification: bool = False,
+        reply_markup: dict | str | None = None,
+    ) -> bool:
         payload = {
             "chat_id": self.chat_id,
             "text": text[:4096],
@@ -38,6 +43,12 @@ class Telegram:
         }
         if disable_notification:
             payload["disable_notification"] = "true"
+        if reply_markup is not None:
+            payload["reply_markup"] = (
+                reply_markup
+                if isinstance(reply_markup, str)
+                else json.dumps(reply_markup, ensure_ascii=False)
+            )
         try:
             response = self._call("sendMessage", payload)
             return bool(response.get("ok"))
@@ -48,8 +59,29 @@ class Telegram:
             log.error("sendMessage failed: %s", error)
         return False
 
+    def answer_callback_query(
+        self, callback_query_id: str, text: str = "", show_alert: bool = False
+    ) -> bool:
+        payload: dict = {"callback_query_id": str(callback_query_id)}
+        if text:
+            payload["text"] = text[:200]
+        if show_alert:
+            payload["show_alert"] = "true"
+        try:
+            response = self._call("answerCallbackQuery", payload)
+            return bool(response.get("ok"))
+        except urllib.error.HTTPError as error:
+            body = error.read().decode("utf-8", "replace")
+            log.warning("answerCallbackQuery HTTP %s: %s", error.code, body[:200])
+        except Exception as error:
+            log.warning("answerCallbackQuery failed: %s", error)
+        return False
+
     def get_updates(self, offset: int | None = None, timeout: int = 15) -> list[dict]:
-        payload: dict = {"timeout": timeout, "allowed_updates": '["message"]'}
+        payload: dict = {
+            "timeout": timeout,
+            "allowed_updates": '["message","callback_query"]',
+        }
         if offset is not None:
             payload["offset"] = offset
         try:

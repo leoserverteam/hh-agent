@@ -1,0 +1,49 @@
+name: Deploy hh-agent
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hh-agent
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        env:
+          BOT_API: ${{ secrets.BOT_API }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          if [ -z "$BOT_API" ] || [ -z "$CHAT_ID" ]; then
+            echo "::error::Add repository secrets BOT_API and CHAT_ID (Settings -> Secrets and variables -> Actions)"
+            exit 1
+          fi
+          if [ -z "${{ vars.DEPLOY_PATH }}" ]; then
+            echo "::error::Organization variable DEPLOY_PATH is not set"
+            exit 1
+          fi
+
+      - name: Deploy
+        env:
+          BOT_API: ${{ secrets.BOT_API }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          TARGET_DIR="${{ vars.DEPLOY_PATH }}/${{ github.event.repository.name }}"
+          mkdir -p "$TARGET_DIR"
+          rsync -a --exclude='.git' --exclude='.env' ./ "$TARGET_DIR/"
+
+          umask 077
+          printf 'BOT_API=%s\nCHAT_ID=%s\n' "$BOT_API" "$CHAT_ID" > "$TARGET_DIR/.env"
+          chmod 600 "$TARGET_DIR/.env"
+
+          cd "$TARGET_DIR"
+          docker compose up -d --build --remove-orphans
+          docker image prune -f

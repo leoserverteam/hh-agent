@@ -1,0 +1,11 @@
+.git
+.github
+.env
+ref.env
+__pycache__
+*.pyc
+*.db
+*.db-*
+data
+.idea
+.vscode

@@ -1,0 +1,19 @@
+services:
+  hh-agent:
+    build: .
+    container_name: hh-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /data/hh.db
+    volumes:
+      - hh-agent-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  hh-agent-data:

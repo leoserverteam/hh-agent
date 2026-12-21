@@ -1,0 +1,18 @@
+# Секреты — только в GitHub Secrets и в .env на сервере
+.env
+ref.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Локальные данные
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE
+.idea/
+.vscode/

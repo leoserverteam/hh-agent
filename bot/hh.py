@@ -149,12 +149,15 @@ def _extract(page_html: str, data_qa: str) -> str:
 
 def parse_vacancy_page(page_html: str) -> dict[str, str]:
     """Вытаскивает описание и условия из HTML страницы вакансии."""
+    work_formats = _extract(page_html, "work-formats-text")
+    hiring_formats = _extract(page_html, "vacancy-hiring-formats")
+    formats = "\n".join(part for part in (work_formats, hiring_formats) if part)
     return {
         "title": _extract(page_html, "vacancy-title"),
         "company": _extract(page_html, "vacancy-company-name"),
         "salary": _normalize_salary(_extract(page_html, "vacancy-salary")),
         "experience": _extract(page_html, "vacancy-experience"),
-        "formats": _extract(page_html, "vacancy-hiring-formats"),
+        "formats": formats,
         "address": _extract(page_html, "vacancy-view-raw-address"),
         "description": _extract(page_html, "vacancy-description"),
     }
@@ -190,13 +193,21 @@ class HHClient:
             time.sleep(wait)
         self._last_request = time.monotonic()
 
-    def fetch_rss(self, query: str, area: str = "3") -> list[Vacancy]:
-        params = urllib.parse.urlencode(
-            {"text": query, "area": area, "order_by": "publication_time"}
-        )
+    def fetch_rss(
+        self,
+        query: str,
+        area: str = "3",
+        remote: bool = False,
+        schedule: str = "remote",
+    ) -> list[Vacancy]:
+        params = {"text": query, "area": area, "order_by": "publication_time"}
+        if remote:
+            # hh.ru RSS принимает legacy-параметр schedule=remote (аналог work_format=REMOTE).
+            params["schedule"] = schedule
         self._throttle()
         body, _ = _request(
-            f"https://hh.ru/search/vacancy/rss?{params}", opener=self.opener
+            f"https://hh.ru/search/vacancy/rss?{urllib.parse.urlencode(params)}",
+            opener=self.opener,
         )
         vacancies = parse_rss(body)
         for vacancy in vacancies:

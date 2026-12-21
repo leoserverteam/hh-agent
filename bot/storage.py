@@ -13,8 +13,12 @@ CREATE TABLE IF NOT EXISTS vacancies (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     company TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
     salary TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL DEFAULT '',
+    experience TEXT NOT NULL DEFAULT '',
+    formats TEXT NOT NULL DEFAULT '',
+    pub_date TEXT NOT NULL DEFAULT '',
     url TEXT NOT NULL,
     score INTEGER NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT '',
@@ -28,11 +32,15 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
-# Колонки, добавленные после первого деплоя (миграция существующей базы).
+# Колонки, добавленные после первых деплоев (миграция существующей базы).
 MIGRATIONS = {
     "company": "TEXT NOT NULL DEFAULT ''",
+    "region": "TEXT NOT NULL DEFAULT ''",
     "salary": "TEXT NOT NULL DEFAULT ''",
     "address": "TEXT NOT NULL DEFAULT ''",
+    "experience": "TEXT NOT NULL DEFAULT ''",
+    "formats": "TEXT NOT NULL DEFAULT ''",
+    "pub_date": "TEXT NOT NULL DEFAULT ''",
     "description": "TEXT NOT NULL DEFAULT ''",
     "letter": "TEXT NOT NULL DEFAULT ''",
 }
@@ -76,35 +84,41 @@ class Store:
         self.db.execute(
             """
             INSERT INTO vacancies
-                (id, title, company, salary, address, url, score,
-                 description, found_at, notified)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, title, company, region, salary, address, experience, formats,
+                 pub_date, url, score, description, found_at, notified)
+            VALUES
+                (:id, :title, :company, :region, :salary, :address, :experience, :formats,
+                 :pub_date, :url, :score, :description, :found_at, :notified)
             ON CONFLICT(id) DO UPDATE SET
-                title = excluded.title,
-                company = CASE WHEN excluded.company != ''
-                    THEN excluded.company ELSE vacancies.company END,
-                salary = CASE WHEN excluded.salary != ''
-                    THEN excluded.salary ELSE vacancies.salary END,
-                address = CASE WHEN excluded.address != ''
-                    THEN excluded.address ELSE vacancies.address END,
+                title = COALESCE(NULLIF(excluded.title, ''), vacancies.title),
+                company = COALESCE(NULLIF(excluded.company, ''), vacancies.company),
+                region = COALESCE(NULLIF(excluded.region, ''), vacancies.region),
+                salary = COALESCE(NULLIF(excluded.salary, ''), vacancies.salary),
+                address = COALESCE(NULLIF(excluded.address, ''), vacancies.address),
+                experience = COALESCE(NULLIF(excluded.experience, ''), vacancies.experience),
+                formats = COALESCE(NULLIF(excluded.formats, ''), vacancies.formats),
+                pub_date = COALESCE(NULLIF(excluded.pub_date, ''), vacancies.pub_date),
                 url = excluded.url,
                 score = excluded.score,
-                description = CASE WHEN excluded.description != ''
-                    THEN excluded.description ELSE vacancies.description END,
+                description = COALESCE(NULLIF(excluded.description, ''), vacancies.description),
                 notified = MAX(vacancies.notified, excluded.notified)
             """,
-            (
-                vacancy.id,
-                vacancy.title,
-                vacancy.company,
-                vacancy.salary,
-                vacancy.address,
-                vacancy.url,
-                score_value,
-                vacancy.description,
-                _now(),
-                1 if notified else 0,
-            ),
+            {
+                "id": vacancy.id,
+                "title": vacancy.title,
+                "company": vacancy.company,
+                "region": vacancy.region,
+                "salary": vacancy.salary,
+                "address": vacancy.address,
+                "experience": vacancy.experience,
+                "formats": vacancy.formats,
+                "pub_date": vacancy.pub_date,
+                "url": vacancy.url,
+                "score": score_value,
+                "description": vacancy.description,
+                "found_at": _now(),
+                "notified": 1 if notified else 0,
+            },
         )
         self.db.commit()
 
@@ -113,30 +127,37 @@ class Store:
         self.db.execute(
             """
             UPDATE vacancies SET
-                company = CASE WHEN ? != '' THEN ? ELSE company END,
-                salary = CASE WHEN ? != '' THEN ? ELSE salary END,
-                address = CASE WHEN ? != '' THEN ? ELSE address END,
-                description = CASE WHEN ? != '' THEN ? ELSE description END
-            WHERE id = ?
+                title = COALESCE(NULLIF(:title, ''), title),
+                company = COALESCE(NULLIF(:company, ''), company),
+                region = COALESCE(NULLIF(:region, ''), region),
+                salary = COALESCE(NULLIF(:salary, ''), salary),
+                address = COALESCE(NULLIF(:address, ''), address),
+                experience = COALESCE(NULLIF(:experience, ''), experience),
+                formats = COALESCE(NULLIF(:formats, ''), formats),
+                pub_date = COALESCE(NULLIF(:pub_date, ''), pub_date),
+                description = COALESCE(NULLIF(:description, ''), description)
+            WHERE id = :id
             """,
-            (
-                vacancy.company,
-                vacancy.company,
-                vacancy.salary,
-                vacancy.salary,
-                vacancy.address,
-                vacancy.address,
-                vacancy.description,
-                vacancy.description,
-                vacancy.id,
-            ),
+            {
+                "id": vacancy.id,
+                "title": vacancy.title,
+                "company": vacancy.company,
+                "region": vacancy.region,
+                "salary": vacancy.salary,
+                "address": vacancy.address,
+                "experience": vacancy.experience,
+                "formats": vacancy.formats,
+                "pub_date": vacancy.pub_date,
+                "description": vacancy.description,
+            },
         )
         self.db.commit()
 
     def get(self, vacancy_id: str) -> Vacancy | None:
         row = self.db.execute(
             """
-            SELECT id, title, url, company, address, salary, description
+            SELECT id, title, url, company, region, salary, address, experience,
+                   formats, pub_date, description
             FROM vacancies WHERE id = ?
             """,
             (vacancy_id,),
@@ -148,9 +169,13 @@ class Store:
             title=row[1],
             url=row[2],
             company=row[3] or "",
-            address=row[4] or "",
+            region=row[4] or "",
             salary=row[5] or "",
-            description=row[6] or "",
+            address=row[6] or "",
+            experience=row[7] or "",
+            formats=row[8] or "",
+            pub_date=row[9] or "",
+            description=row[10] or "",
         )
 
     def get_letter(self, vacancy_id: str) -> str | None:

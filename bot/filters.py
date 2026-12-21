@@ -22,12 +22,27 @@ def title_ok(vacancy: Vacancy, cfg: dict) -> bool:
 
 
 def geo_ok(vacancy: Vacancy, cfg: dict) -> bool:
-    """Отсекает вакансии из других городов, которые hh подмешивает в выдачу Екатеринбурга."""
-    location = (vacancy.address or "").lower()
+    """Проверяет разрешённую локацию (адрес со страницы, иначе регион из RSS)."""
+    location = (vacancy.address or vacancy.region or "").lower()
     if not location:
         return True
     allowed = cfg.get("allowed_location", [])
     return _contains_any(location, allowed) is not None
+
+
+REMOTE_TOKENS = ("удалён", "удален", "remote", "дистанц")
+
+
+def is_remote(vacancy: Vacancy) -> bool:
+    """Удалённый формат по блоку «Формат работы» со страницы вакансии."""
+    return _contains_any((vacancy.formats or "").lower(), list(REMOTE_TOKENS)) is not None
+
+
+def location_ok(vacancy: Vacancy, cfg: dict) -> bool:
+    """Екатеринбург/Свердловская область в любом формате или удалёнка из любого города."""
+    if is_remote(vacancy):
+        return True
+    return geo_ok(vacancy, cfg)
 
 
 def denied_keywords(vacancy: Vacancy, cfg: dict) -> bool:

@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from bot.hh import parse_rss, parse_vacancy_page
+from bot.hh import HHClient, parse_rss, parse_vacancy_page
 
 RSS_FIXTURE = """<?xml version='1.0' encoding='utf-8'?>
 <rss version="2.0"><channel><title>HeadHunter Vacancy</title>
@@ -38,6 +39,7 @@ PAGE_FIXTURE = """
 <div data-qa="vacancy-salary">от 100 000 ₽ на руки</div>
 <div data-qa="vacancy-experience">1–3 года</div>
 <div data-qa="vacancy-hiring-formats">Оформление:<br>Трудовой договор</div>
+<div data-qa="work-formats-text">Формат работы: удалённо</div>
 <div data-qa="vacancy-view-raw-address">Екатеринбург, ул. Машиностроителей, 19</div>
 <div data-qa="vacancy-description">
   <p>Чем предстоит заниматься</p>
@@ -82,6 +84,7 @@ class ParsePageTests(unittest.TestCase):
         self.assertIn("от 100 000", details["salary"])
         self.assertEqual(details["experience"], "1–3 года")
         self.assertIn("Трудовой договор", details["formats"])
+        self.assertIn("Формат работы: удалённо", details["formats"])
         self.assertIn("Машиностроителей", details["address"])
 
     def test_description_stops_at_element_end_and_keeps_void_tags(self):
@@ -94,6 +97,29 @@ class ParsePageTests(unittest.TestCase):
         self.assertIn("Хвост описания", description)
         self.assertNotIn("не должно попасть", description)
         self.assertNotIn("Похожие вакансии", description)
+
+
+class FetchRssTests(unittest.TestCase):
+    def test_remote_rss_passes_area_and_schedule(self):
+        client = HHClient(delay=0)
+        captured = {}
+
+        def fake_request(url, opener=None, timeout=30):
+            captured["url"] = url
+            return (
+                "<?xml version='1.0'?><rss version='2.0'><channel></channel></rss>",
+                url,
+            )
+
+        with patch("bot.hh._request", side_effect=fake_request):
+            self.assertEqual(client.fetch_rss("DevOps", "113", remote=True), [])
+        self.assertIn("area=113", captured["url"])
+        self.assertIn("schedule=remote", captured["url"])
+
+        with patch("bot.hh._request", side_effect=fake_request):
+            client.fetch_rss("DevOps", "3")
+        self.assertIn("area=3", captured["url"])
+        self.assertNotIn("schedule=", captured["url"])
 
 
 if __name__ == "__main__":

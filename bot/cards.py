@@ -1,16 +1,40 @@
-"""Форматирование карточек и писем для Telegram (HTML parse_mode)."""
+"""Форматирование карточек, подборок и писем для Telegram (HTML parse_mode)."""
 
 from __future__ import annotations
 
 import html
 
+from .filters import is_remote
 from .hh import Vacancy
 
 MAX_MESSAGE = 4096
 
+BUTTON_DIGEST = "📋 Подборка вакансий"
+BUTTON_CHECK = "🔎 Проверить сейчас"
+BUTTON_STATUS = "📊 Статус"
+
 
 def _esc(text: str) -> str:
     return html.escape(text or "", quote=False)
+
+
+def _short(text: str, limit: int) -> str:
+    value = " ".join((text or "").split())
+    if len(value) > limit:
+        return value[: limit - 1].rstrip() + "…"
+    return value
+
+
+def main_keyboard() -> dict:
+    """Постоянная клавиатура с кнопкой подборки и быстрыми действиями."""
+    return {
+        "keyboard": [
+            [{"text": BUTTON_DIGEST}],
+            [{"text": BUTTON_CHECK}, {"text": BUTTON_STATUS}],
+        ],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
 
 
 def letter_keyboard(vacancy_id: str) -> dict:
@@ -24,6 +48,64 @@ def letter_keyboard(vacancy_id: str) -> dict:
             ]
         ]
     }
+
+
+def digest_keyboard(vacancy_ids: list[str]) -> dict:
+    rows: list[list[dict]] = [
+        [{"text": "🔄 Обновить подборку", "callback_data": "digest"}]
+    ]
+    letter_buttons = [
+        {"text": f"✍️ Письмо {index}", "callback_data": f"letter:{vacancy_id}"}
+        for index, vacancy_id in enumerate(vacancy_ids, start=1)
+    ]
+    for start in range(0, len(letter_buttons), 3):
+        rows.append(letter_buttons[start : start + 3])
+    return {"inline_keyboard": rows}
+
+
+def format_digest(vacancies: list[Vacancy], date_label: str) -> str:
+    header = f"📋 <b>Подборка вакансий на {_esc(date_label)}</b>\n" \
+             f"Екатеринбург и удалёнка по России\n"
+    entries: list[str] = []
+    for index, vacancy in enumerate(vacancies, start=1):
+        url = html.escape(vacancy.url, quote=True)
+        title = _esc(_short(vacancy.title, 80))
+        line = f'<b>{index}. <a href="{url}">{title}</a></b>'
+        company = _short(vacancy.company, 55)
+        if company:
+            line += f" — {_esc(company)}"
+
+        meta: list[str] = []
+        if vacancy.salary:
+            meta.append("💰 " + _esc(_short(vacancy.salary, 45)))
+        location = vacancy.region or vacancy.address
+        if location:
+            meta.append("📍 " + _esc(_short(location, 40)))
+        if is_remote(vacancy):
+            meta.append("🌍 удалённо")
+        if meta:
+            line += "\n" + " · ".join(meta)
+        entries.append(line)
+
+    text = header + "\n" + "\n\n".join(entries)
+    if len(text) > MAX_MESSAGE:
+        # Запасной вариант: компактнее и без компании, чтобы точно влезло в лимит Telegram.
+        compact = [header]
+        for index, vacancy in enumerate(vacancies, start=1):
+            url = html.escape(vacancy.url, quote=True)
+            title = _esc(_short(vacancy.title, 70))
+            loc = _short(vacancy.address or vacancy.region, 30)
+            meta = " · ".join(
+                part
+                for part in (
+                    _esc(loc),
+                    "🌍 удалённо" if is_remote(vacancy) else "",
+                )
+                if part
+            )
+            compact.append(f'<b>{index}. <a href="{url}">{title}</a></b>' + (f" · {meta}" if meta else ""))
+        text = "\n".join(compact)
+    return text[:MAX_MESSAGE]
 
 
 def format_vacancy(vacancy: Vacancy, matched: list[dict]) -> str:

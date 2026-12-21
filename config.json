@@ -91,6 +91,20 @@
   "max_detail_fetches_per_run": 25,
   "first_run_fresh_days": 2,
   "check_interval_sec": 3600,
+  "remote_search": {
+    "enabled": true,
+    "area": "113",
+    "schedule": "remote"
+  },
+  "digest": {
+    "enabled": true,
+    "hour": 12,
+    "minute": 0,
+    "timezone": "Asia/Yekaterinburg",
+    "size": 10,
+    "min_score": 3,
+    "max_detail_fetches": 40
+  },
   "llm": {
     "model": "opencode/deepseek-v4.1-flash-free",
     "agent": "letter-writer",

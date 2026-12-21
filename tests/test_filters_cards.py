@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bot.cards import format_vacancy
-from bot.filters import denied_keywords, geo_ok, is_fresh, score, title_ok
+from bot.filters import denied_keywords, geo_ok, is_remote, is_fresh, location_ok, score, title_ok
 from bot.hh import Vacancy
 
 CONFIG = json.loads(
@@ -59,6 +59,29 @@ class GeoAndDenyTests(unittest.TestCase):
     def test_yekaterinburg_or_unknown_allowed(self):
         self.assertTrue(geo_ok(vacancy(address="Екатеринбург, ул. Ленина"), CONFIG))
         self.assertTrue(geo_ok(vacancy(address=""), CONFIG))
+
+    def test_empty_address_uses_region(self):
+        self.assertFalse(geo_ok(vacancy(address="", region="Москва"), CONFIG))
+        self.assertTrue(geo_ok(vacancy(address="", region="Екатеринбург"), CONFIG))
+
+    def test_moscow_remote_is_allowed(self):
+        v = vacancy(
+            address="Москва, ул. Тверская",
+            region="Москва",
+            formats="Формат работы: удалённо\nОформление: Трудовой договор",
+        )
+        self.assertTrue(is_remote(v))
+        self.assertTrue(location_ok(v, CONFIG))
+        self.assertFalse(geo_ok(v, CONFIG))
+
+    def test_moscow_office_is_rejected(self):
+        v = vacancy(
+            address="Москва, ул. Тверская",
+            region="Москва",
+            formats="Формат работы: на месте работодателя",
+        )
+        self.assertFalse(is_remote(v))
+        self.assertFalse(location_ok(v, CONFIG))
 
     def test_elabuga_denied(self):
         v = vacancy(address="Елабужский район, ОЭЗ Алабуга")
